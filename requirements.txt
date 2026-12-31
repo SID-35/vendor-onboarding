@@ -1,0 +1,3 @@
+streamlit>=1.52,<2
+pypdf>=5
+pandas>=2.2
