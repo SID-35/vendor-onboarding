@@ -1,10 +1,19 @@
 [theme]
 base = "light"
-primaryColor = "#1F5C99"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F9"
-textColor = "#17212B"
-font = "sans-serif"
+primaryColor = "#3346D3"
+backgroundColor = "#F4F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#141B34"
+borderColor = "#DCE1EE"
+showWidgetBorder = true
+baseRadius = "10px"
+font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap, sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#141B34"
+secondaryBackgroundColor = "#232C50"
+textColor = "#E8EBF7"
+borderColor = "#39446F"
 
 [client]
 toolbarMode = "viewer"
