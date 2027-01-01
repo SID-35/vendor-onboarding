@@ -26,7 +26,7 @@ CSS = """
     radial-gradient(44rem 34rem at 22% 96%, #FFE9BF 0, transparent 70%),
     linear-gradient(#DFE4F5 1px, transparent 1px) 0 0 / 100% 26px,
     linear-gradient(90deg, #DFE4F5 1px, transparent 1px) 0 0 / 26px 100%, #EFF2FC;}
-[data-testid="stHeader"] {background: transparent;}
+[data-testid="stHeader"] {background: #EFF2FCE6; backdrop-filter: blur(8px);}
 
 /* Demo cards. They look like folders, and the whole card can be clicked. */
 [class*="st-key-card-"] {position: relative; background: #fff; border: 1px solid #CDD5EE;
@@ -134,7 +134,7 @@ def colour_key(status, waiting_on):
 def hero():
     steps = "".join(f"<div>{stage}</div>" for stage in STAGES)
     st.html(f"""<div class="hero">
-        <h1>Catch a bad vendor before the first payment</h1>
+        <h1>Approve new vendors with confidence</h1>
         <p>Send in a vendor's details and documents. You get a decision in seconds,
         the reason for it, and a reply ready to send.</p>
         <div class="track">{steps}<div>Decision</div></div></div>""")
