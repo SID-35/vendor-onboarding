@@ -36,7 +36,7 @@ st.html(look.CSS)
 def ai_key():
     """The Mistral key is kept in the app's secret settings, never in the code."""
     try:
-        return st.secrets.get("MISTRAL_API_KEY", "")
+        return st.secrets.get("MISTRAL_API_KEY", "").strip()
     except FileNotFoundError:           # no secret settings at all
         return ""
 

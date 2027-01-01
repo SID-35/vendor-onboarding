@@ -50,7 +50,10 @@ def read_with_ai(file_bytes, picture_type, key):
             json={"model": "mistral-ocr-latest", "document": document})
         answer.raise_for_status()
         text = "\n".join(page["markdown"] for page in answer.json()["pages"])
-    except (requests.RequestException, KeyError, TypeError, ValueError):
+    except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+        reply = getattr(error, "response", None)        # the log says why, never the key
+        print("Mistral could not read a file:", type(error).__name__,
+              f"{reply.status_code} {reply.text[:200]}" if reply is not None else "", flush=True)
         return ""
     return re.sub(r"[*#|`$\\]", " ", text).strip()       # remove the formatting marks
 
