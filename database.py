@@ -49,13 +49,13 @@ def save_run(workspace, run):
     db.close()
 
 
-def save_review(run_id, new_status, reviewer_text, subject, message):
+def save_review(run_id, status, waiting_on, words, reviewer_text, subject, message):
     """Record what a person decided. The automatic findings are never changed."""
     when = datetime.now(INDIA).strftime("%d %b %Y, %H:%M")
     db = connect()
-    db.execute("UPDATE runs SET status = ?, waiting_on = 'Nobody', reviewer = ?, "
+    db.execute("UPDATE runs SET status = ?, waiting_on = ?, reviewer = ?, "
                "subject = ?, message = ? WHERE id = ?",
-               (new_status, f"{new_status} by a reviewer on {when}: {reviewer_text}",
+               (status, waiting_on, f"{words} by a reviewer on {when}: {reviewer_text}",
                 subject, message, run_id))
     db.commit()
     db.close()

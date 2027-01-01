@@ -133,6 +133,13 @@ def names_match(first, second):
     return SequenceMatcher(None, first, second).ratio() >= 0.92
 
 
+def name_is_on(doc, name):
+    """Is this name on the document, either after a label like 'Name:' or anywhere else?"""
+    if doc["name"] and names_match(doc["name"], name):
+        return True
+    return not doc["name"] and clean_name(name) in clean_name(doc["text"])
+
+
 def gstin_check_letter(first_14):
     """The last character of a GSTIN is worked out from the first 14."""
     letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -287,7 +294,13 @@ def check_documents(vendor, docs):
 
         if not doc["text"]:
             results.append(finding(
-                label, "team", f"{doc['file']} has no readable text. It may be a scan.",
+                label, "team", f"We could not read {doc['file']}. It may be a scan.",
+                action=f"Open {doc['file']} and compare it with the form by eye."))
+            continue
+
+        if doc["type"] == "unknown" and doc["read_by_ai"]:
+            results.append(finding(
+                label, "team", f"AI read {doc['file']}, but we can't tell what document it is.",
                 action=f"Open {doc['file']} and compare it with the form by eye."))
             continue
 
@@ -311,17 +324,25 @@ def check_documents(vendor, docs):
                     if vendor.get(field) and vendor[field] not in numbers_on_doc]
 
         name_on_form = vendor["account_holder"] if kind == "bank" else vendor["legal_name"]
-        if doc["name"] and name_on_form and not names_match(doc["name"], name_on_form):
+        if name_on_form and not name_is_on(doc, name_on_form):
             problems.append("name")
 
-        if problems:
+        if problems and doc["read_by_ai"]:
+            # The AI may have misread it, so we don't blame the vendor yet.
+            what = " and ".join(problems)
+            results.append(finding(
+                label, "team", f"AI read {doc['file']}, and the {what} does not match the form.",
+                action=f"Open {doc['file']} and check the {what} by eye. The AI may have "
+                       "misread it. If it really is different, ask the vendor."))
+        elif problems:
             what = " and ".join(problems)
             results.append(finding(
                 label, "vendor", f"The {what} on {doc['file']} does not match the form.",
                 ask=f"The {what} on your {label} is different from the form. "
                     "Correct the form or attach the right document."))
         else:
-            results.append(finding(label, "ok", f"{doc['file']} matches the form."))
+            how = " (a scan, read by AI)" if doc["read_by_ai"] else ""
+            results.append(finding(label, "ok", f"{doc['file']}{how} matches the form."))
     return results
 
 
@@ -466,6 +487,17 @@ def check_history(vendor, history):
 
     if previous is None:
         results.append(finding("Earlier attempts", "ok", "First time we have seen this business."))
+        return results
+
+    # Did the last attempt leave a question that only our team can close? Sending the
+    # form again must not make it disappear.
+    still_open = [item for item in previous["findings"]
+                  if item["level"] == "team" and item["stage"] == "History"
+                  and item["check"] != "Shared bank account"]       # checked again above
+    if previous["status"] == "Pending" and still_open:
+        for item in still_open:
+            results.append(finding(item["check"], "team", item["reason"],
+                                   action=item["action"]))
         return results
 
     old_account = previous["vendor"]["account_number"]

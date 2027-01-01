@@ -10,12 +10,13 @@ import streamlit as st
 
 import database
 import look
-from checks import BANK_CODES, PAN_HOLDER_LETTER, STATE_CODES, docs_for, fields_for
+from checks import (BANK_CODES, PAN_HOLDER_LETTER, STATE_CODES, check_formats, docs_for,
+                    fields_for)
 from countries import ALL_COUNTRIES, ANOTHER, COUNTRIES
 from demo_data import SCENARIOS, SEED_VENDORS, load_docs
 from documents import read_document
-from messages import vendor_message
-from process import process_vendor
+from messages import ask_message, vendor_message
+from process import process_vendor, tidy
 
 STATUS_ICON = {"Approved": "✅", "Pending": "⏳", "Rejected": "⛔"}
 LEVEL_ICON = {"ok": "✅", "vendor": "✏️", "team": "👀", "reject": "⛔"}
@@ -30,6 +31,14 @@ PAUSE = 0.8     # seconds per stage. The checks are instant; this lets people fo
 
 st.set_page_config(page_title="Vendor Check Desk", page_icon="🗂️", layout="wide")
 st.html(look.CSS)
+
+
+def ai_key():
+    """The Mistral key is kept in the app's secret settings, never in the code."""
+    try:
+        return st.secrets.get("MISTRAL_API_KEY", "")
+    except FileNotFoundError:           # no secret settings at all
+        return ""
 
 
 # ---------- each visitor gets a private workspace ----------
@@ -90,6 +99,7 @@ def fill_form(name=None):
             st.session_state[box_key(vendor["country"], field)] = vendor[field]
     st.session_state["country"] = vendor["country"]
     st.session_state["demo"] = name
+    st.session_state["form_number"] = st.session_state.get("form_number", 0) + 1
     st.session_state.pop("last_run", None)
 
 
@@ -105,20 +115,15 @@ def page_check():
 
     if "to_run" in st.session_state:    # the form was sent: show the live run instead
         form_box.empty()
-        vendor, docs = st.session_state.pop("to_run")
-        st.session_state["last_run"] = run_live(vendor, docs)
+        st.session_state["last_run"] = run_live(*st.session_state.pop("to_run"))
         st.button("Check another vendor", on_click=fill_form)
         return
 
     with form_box.container():
         started, form_values, uploads = show_form()
     if started:
-        demo = st.session_state.get("demo")
-        docs = load_docs(SCENARIOS[demo]["docs"]) if demo else {}
-        for kind, file in uploads.items():
-            if file:
-                docs[kind] = read_document(file.name, file.getvalue())
-        st.session_state["to_run"] = (form_values, docs)
+        files = {kind: (file.name, file.getvalue()) for kind, file in uploads.items() if file}
+        st.session_state["to_run"] = (form_values, st.session_state.get("demo"), files)
         st.rerun()
 
 
@@ -132,25 +137,35 @@ def show_last_run():
     st.button("Check another vendor", on_click=fill_form)
 
 
+def expected_result(name):
+    """The words, and the colour that goes with them."""
+    words = SCENARIOS[name]["expect"]
+    if name == "Scanned cheque" and not ai_key():
+        words = "Pending, waiting on our team"          # nobody can read it for us
+    key = "Our team" if "our team" in words else "Vendor" if "vendor" in words else words
+    return words, key
+
+
+def show_demo_cards():
+    st.subheader("Try a demo vendor")
+    st.caption("Pick a case. It fills in the form and attaches sample documents.")
+    demo = st.session_state.get("demo")
+    names = list(SCENARIOS)
+    for start in range(0, len(names), 4):
+        for column, name in zip(st.columns(4), names[start:start + 4]):
+            words, key = expected_result(name)
+            state = "on" if name == demo else "off"
+            with column.container(key=f"card-{state}-{names.index(name)}"):
+                st.button(name, on_click=fill_form, args=(name,), type="tertiary")
+                look.card_text(SCENARIOS[name]["short"], words.split(",")[0], key)
+    if demo:
+        look.about_demo(SCENARIOS[demo]["about"], *expected_result(demo))
+
+
 def show_form():
     look.hero()
-    st.subheader("Try a demo vendor")
-    st.caption("Each one fills in the form and attaches sample documents. You can edit "
-               "anything before you run it.")
+    show_demo_cards()
     demo = st.session_state.get("demo")
-    india = [name for name in SCENARIOS if SCENARIOS[name]["vendor"]["country"] == "India"]
-    abroad = [name for name in SCENARIOS if name not in india]
-    for title, names in [("Indian vendors", india), ("Vendors from other countries", abroad)]:
-        st.markdown(f"**{title}**")
-        for column, name in zip(st.columns(5), names):
-            with column:
-                st.button(name, on_click=fill_form, args=(name,), width="stretch",
-                          type="primary" if name == demo else "secondary")
-    if demo:
-        expected = SCENARIOS[demo]["expect"]
-        key = ("Our team" if "our team" in expected else
-               "Vendor" if "vendor" in expected else expected)
-        look.about_demo(SCENARIOS[demo]["about"], expected, key)
 
     st.subheader("Vendor submission")
     st.session_state.setdefault("country", "India")
@@ -159,13 +174,16 @@ def show_form():
     labels = fields_for(country)
     form_values = {"country": country}
 
-    def box(column, field):
+    def box(field):
         key = box_key(country, field)
         if country == "India" and field in CHOICES:
-            form_values[field] = column.selectbox(labels[field], CHOICES[field], index=None,
-                                                  placeholder="Choose", key=key)
+            form_values[field] = st.selectbox(labels[field], CHOICES[field], index=None,
+                                              placeholder="Choose", key=key)
         else:
-            form_values[field] = column.text_input(labels[field], key=key)
+            form_values[field] = st.text_input(labels[field], key=key)
+        if field == "tax_id" and country in COUNTRIES:
+            rule = COUNTRIES[country]
+            st.caption(f"{rule['tax_name']}, like {rule['example']}")
 
     if country == "India":
         groups = {"Company": ["legal_name", "company_type", "state", "pan"],
@@ -178,32 +196,68 @@ def show_form():
     if country == ANOTHER:
         groups["Company"].insert(0, "country_name")
 
-    with st.form("vendor"):
-        for column, (title, fields) in zip(st.columns(3), groups.items()):
-            column.markdown(f"**{title}**")
+    icons = ["apartment", "person", "account_balance"]
+    panels = ["panel-company", "panel-contact", "panel-bank"]
+    for column, panel, icon, (title, fields) in zip(st.columns(3), panels, icons, groups.items()):
+        with column.container(key=panel):
+            st.markdown(f"**:material/{icon}: {title}**")
             for field in fields:
-                box(column, field)
-                if field == "tax_id" and country in COUNTRIES:
-                    rule = COUNTRIES[country]
-                    column.caption(f"{rule['tax_name']}, like {rule['example']}")
+                box(field)
 
-        st.markdown("**Documents (PDF)**")
-        uploads = {}
-        for column, (kind, label) in zip(st.columns(3), docs_for(country).items()):
-            uploads[kind] = column.file_uploader(label, type="pdf", key=f"upload-{country}-{kind}")
-            if demo and kind in SCENARIOS[demo]["docs"]:
-                column.caption(f"📎 {SCENARIOS[demo]['docs'][kind]} is attached. "
-                               "Upload a file to replace it.")
-        st.caption("This is a public demo. Please don't enter real company or bank details.")
-        started = st.form_submit_button("Run the checks", type="primary")
+    uploads = {}
+    needed = docs_for(country)
+    attached = SCENARIOS[demo]["docs"] if demo else {}
+    with st.container(key="panel-docs"):
+        st.markdown("**:material/description: Documents** (PDF or photo)")
+        for column, (kind, label) in zip(st.columns(3), needed.items()):
+            number = st.session_state.get("form_number", 0)     # a new form has empty boxes
+            uploads[kind] = column.file_uploader(label, type=["pdf", "png", "jpg", "jpeg"],
+                                                 key=f"upload-{number}-{country}-{kind}")
+            if kind in attached and not uploads[kind]:
+                column.caption(f"📎 {attached[kind]} is attached. Upload a file to replace it.")
+
+    # How complete is the form? This updates after every box.
+    vendor = tidy(form_values)
+    filled = sum(bool(vendor[field]) for field in labels)
+    ready = sum(bool(uploads[kind]) or kind in attached for kind in needed)
+    slips = [item["reason"] for item in check_formats(vendor) if item["level"] == "vendor"]
+    look.readiness(filled, len(labels), ready, len(needed), slips)
+
+    started = st.button("Run the checks", type="primary", key="run", icon=":material/play_arrow:")
+    st.caption("This is a public demo. Please don't enter real company or bank details."
+               + (" Scans and photos are sent to Mistral AI to be read." if ai_key() else ""))
     return started, form_values, uploads
 
 
-def run_live(vendor, docs):
+def read_files(demo, files):
+    """Stage 0: turn every document into text, and say how each one was read."""
+    docs = {}
+    with st.status("Reading the documents", expanded=True) as box:
+        if demo:
+            kept = {kind: name for kind, name in SCENARIOS[demo]["docs"].items()
+                    if kind not in files}
+            docs = load_docs(kept, ai_key())
+        for kind, (name, content) in files.items():
+            docs[kind] = read_document(name, content, ai_key())
+        for doc in docs.values():
+            if doc["read_by_ai"]:
+                st.markdown(f"🔎 **{doc['file']}** is a picture, so AI read it")
+            elif doc["text"]:
+                st.markdown(f"📄 **{doc['file']}** has text inside")
+            else:
+                st.markdown(f"👀 **{doc['file']}** could not be read, so a person must look")
+        by_ai = sum(doc["read_by_ai"] for doc in docs.values())
+        time.sleep(PAUSE)
+        box.update(label=f"Reading the documents **{len(docs)} opened, {by_ai} read by AI**",
+                   state="complete", expanded=bool(by_ai))
+    return docs
+
+
+def run_live(vendor, demo, files):
     """Run the process and show each stage as it finishes."""
     st.subheader(f"Live run: {vendor['legal_name'] or 'new vendor'}")
-    bar = st.progress(0, text="Starting")
-    time.sleep(PAUSE)
+    bar = st.progress(0, text="Reading the documents")
+    docs = read_files(demo, files)
     finished = []
 
     def on_stage(stage, question, results):
@@ -282,22 +336,7 @@ def show_details(run, latest):
 
     is_latest = latest[run["case_id"]]["id"] == run["id"]
     if run["status"] == "Pending" and run["waiting_on"] == "Our team" and is_latest:
-        with st.form(f"review-{run['id']}"):
-            st.markdown("**This case needs a person to decide**")
-            reason = st.text_input("What did you check?",
-                                   placeholder="Called the original number and confirmed the change")
-            yes, no, _ = st.columns([1, 1, 3])
-            approve = yes.form_submit_button("Approve", type="primary", width="stretch")
-            reject = no.form_submit_button("Reject", width="stretch")
-        if approve or reject:
-            if not reason.strip():
-                st.error("Write what you checked first. It is saved in the audit trail.")
-            else:
-                status = "Approved" if approve else "Rejected"
-                subject, message = vendor_message(run["vendor"], run["case_id"], status,
-                                                  run["findings"])
-                database.save_review(run["id"], status, reason.strip(), subject, message)
-                st.rerun()
+        review(run)
 
     show_messages(run)
     with st.expander("Audit trail: every check in this run"):
@@ -306,6 +345,40 @@ def show_details(run, latest):
             "Result": f"{LEVEL_ICON[item['level']]} {LEVEL_WORDS[item['level']]}",
             "Why": item["reason"],
         } for item in run["findings"]]), hide_index=True, width="stretch")
+
+
+def review(run):
+    """A person decides. What they write is saved in the audit trail."""
+    with st.container(key="panel-review"):
+        st.markdown("**:material/gavel: This case needs a person to decide**")
+        choice = st.segmented_control("Your decision", ["Approve", "Ask the vendor", "Reject"],
+                                      key=f"choice-{run['id']}")
+        if not choice:
+            return
+        if choice == "Ask the vendor":
+            words = st.text_area("What should the vendor send? They will read exactly this.",
+                                 placeholder="Please send a letter from your bank that confirms "
+                                             "the new account.", key=f"ask-{run['id']}")
+        else:
+            words = st.text_input("What did you check? Only our team will read this.",
+                                  placeholder="Called the original number and confirmed the change",
+                                  key=f"why-{run['id']}")
+        if not st.button(f"Confirm: {choice}", type="primary"):
+            return
+        words = words.strip()
+        if not words:
+            st.error("Write something first. It is saved in the audit trail.")
+            return
+
+    if choice == "Ask the vendor":
+        subject, message = ask_message(run["vendor"], run["case_id"], words)
+        database.save_review(run["id"], "Pending", "Vendor", "More details requested",
+                             words, subject, message)
+    else:
+        status = "Approved" if choice == "Approve" else "Rejected"
+        subject, message = vendor_message(run["vendor"], run["case_id"], status, run["findings"])
+        database.save_review(run["id"], status, "Nobody", status, words, subject, message)
+    st.rerun()
 
 
 # ---------- page 3: the rules ----------
@@ -337,7 +410,9 @@ def page_rules():
 - **A likely typing mistake is not fraud.** If the PAN and the GSTIN differ by 1 or 2 characters, we ask the vendor to check. If they are completely different, we reject.
 - **The vendor is never told which fraud check failed.** That goes only in the private note.
 - **When bank details change, we call the old phone number.** A fraudster can give us a new one.
-- **Fixed rules decide, not an AI model.** The same input always gives the same answer, and every answer has a reason.
+- **AI reads, rules decide.** Mistral OCR turns scans and photos into text. It never sees the form and never decides. Fixed rules do, so every answer has a reason.
+- **If an AI-read number doesn't match, a person looks.** The AI may have misread it, so we don't blame the vendor yet.
+- **Sending the form again can't skip a review.** If our team still has to check a changed bank account, the next attempt waits too.
 """)
     st.subheader("Assumptions")
     st.markdown("""
@@ -345,7 +420,7 @@ def page_rules():
 - **The UK, US, UAE, Singapore, Australia and Germany** have their own tax ID pattern. We also check the IBAN's check digits where the country uses one, and that the bank is in the same country.
 - **For any other country** we have no tax ID rule, so a person checks that vendor.
 - We check that numbers are well formed and agree with each other. We don't look them up in the government's or a bank's records. A real system should do that next.
-- Scanned documents have no readable text, so a person checks them.
+- If a scan can't be read at all, a person checks it.
 """)
 
 
@@ -364,6 +439,8 @@ with st.sidebar:
         add_sample_history()
         fill_form()
         st.rerun()
+    st.caption("🔎 AI scan reading is on" if ai_key() else
+               "🔎 AI scan reading is off. Scans go to a person.")
     st.caption("All vendors, people and documents here are fictional.")
 
 page.run()

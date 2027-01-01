@@ -50,3 +50,14 @@ def team_note(status, waiting_on, findings):
     if waiting_on == "Vendor":
         lines.append("Waiting on the vendor. No action needed from us.")
     return "\n".join(lines)
+
+
+def ask_message(vendor, case_id, request):
+    """A reviewer needs one more thing. Only what they typed for the vendor is sent."""
+    name = vendor["contact_name"] or "there"
+    company = vendor["legal_name"] or "your company"
+    return (f"Your vendor application {case_id}",
+            f"Hello {name},\n\nThank you for your patience. Our team has looked at the "
+            f"application for {company}, and we need one more thing from you:\n\n{request}\n\n"
+            f"Send the form again when it is ready.\n\n"
+            f"Case number: {case_id}\nProcurement team")
