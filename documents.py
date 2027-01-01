@@ -70,7 +70,7 @@ def read_with_ai(file_name, file_bytes, key):
             "https://api.groq.com/openai/v1/chat/completions", timeout=40,
             headers={"Authorization": f"Bearer {key}"},
             json={"model": AI_MODEL, "temperature": 0, "reasoning_effort": "none",
-                  "max_completion_tokens": 1500,
+                  "max_completion_tokens": 400,      # the free plan allows 1,000 a minute
                   "messages": [{"role": "user", "content": content}]})
         answer.raise_for_status()
         text = answer.json()["choices"][0]["message"]["content"]
