@@ -159,7 +159,7 @@ def test_same_vendor_abroad_is_recognised():
     assert problems(run("UK vendor")) == ["Duplicate application"]
 
 
-# ---------- scans. A pretend Mistral answers, so the tests need no key. ----------
+# ---------- scans. A pretend AI answers, so the tests need no key. ----------
 
 CHEQUE = ("# Cancelled Cheque\n\n**Account holder:** Copper Finch Stationers LLP\n\n"
           "Account number: 0725101043388\n\nIFSC: CNRB0000725")
@@ -173,7 +173,7 @@ class PretendAnswer:
         pass
 
     def json(self):
-        return {"pages": [{"index": 0, "markdown": self.text_on_page}]}
+        return {"choices": [{"message": {"content": self.text_on_page}}]}
 
 
 def run_scan(monkeypatch, text, key="test-key"):
@@ -193,7 +193,15 @@ def run_scan(monkeypatch, text, key="test-key"):
 def test_scan_is_read_by_ai_and_only_the_scan_is_sent(monkeypatch):
     result, sent = run_scan(monkeypatch, CHEQUE)
     assert result["status"] == "Approved"
-    assert len(sent) == 1 and sent[0]["document"]["type"] == "image_url"
+    parts = sent[0]["messages"][0]["content"]
+    assert len(sent) == 1 and [part["type"] for part in parts] == ["text", "image_url"]
+
+
+def test_pictures_are_found_inside_a_scanned_pdf():
+    page = documents.Image.open("sample_docs/finch_cheque.jpg")
+    pdf = documents.io.BytesIO()
+    page.save(pdf, "PDF")
+    assert len(documents.get_pictures("scan.pdf", pdf.getvalue())) == 1
 
 
 def test_number_in_a_table_still_counts(monkeypatch):
@@ -201,7 +209,7 @@ def test_number_in_a_table_still_counts(monkeypatch):
     assert run_scan(monkeypatch, table)[0]["status"] == "Approved"
 
 
-def test_scan_goes_to_a_person_without_a_key_or_when_mistral_fails(monkeypatch):
+def test_scan_goes_to_a_person_without_a_key_or_when_the_ai_fails(monkeypatch):
     result, sent = run_scan(monkeypatch, CHEQUE, key="")
     assert result["waiting_on"] == "Our team" and sent == []
     database.clear("test")

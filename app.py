@@ -34,9 +34,9 @@ st.html(look.CSS)
 
 
 def ai_key():
-    """The Mistral key is kept in the app's secret settings, never in the code."""
+    """The Groq key is kept in the app's secret settings, never in the code."""
     try:
-        return st.secrets.get("MISTRAL_API_KEY", "").strip()
+        return st.secrets.get("GROQ_API_KEY", "").strip()
     except FileNotFoundError:           # no secret settings at all
         return ""
 
@@ -225,7 +225,7 @@ def show_form():
 
     started = st.button("Run the checks", type="primary", key="run", icon=":material/play_arrow:")
     st.caption("This is a public demo. Please don't enter real company or bank details."
-               + (" Scans and photos are sent to Mistral AI to be read." if ai_key() else ""))
+               + (" Scans and photos are sent to an AI run by Groq to be read." if ai_key() else ""))
     return started, form_values, uploads
 
 
@@ -410,7 +410,7 @@ def page_rules():
 - **A likely typing mistake is not fraud.** If the PAN and the GSTIN differ by 1 or 2 characters, we ask the vendor to check. If they are completely different, we reject.
 - **The vendor is never told which fraud check failed.** That goes only in the private note.
 - **When bank details change, we call the old phone number.** A fraudster can give us a new one.
-- **AI reads, rules decide.** Mistral OCR turns scans and photos into text. It never sees the form and never decides. Fixed rules do, so every answer has a reason.
+- **AI reads, rules decide.** An AI run by Groq turns scans and photos into text. It never sees the form and never decides. Fixed rules do, so every answer has a reason.
 - **If an AI-read number doesn't match, a person looks.** The AI may have misread it, so we don't blame the vendor yet.
 - **Sending the form again can't skip a review.** If our team still has to check a changed bank account, the next attempt waits too.
 """)
