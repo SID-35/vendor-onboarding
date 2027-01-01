@@ -15,6 +15,7 @@ DOCS_FOLDER = Path(__file__).parent / "sample_docs"
 def vendor(legal_name, company_type, state, contact, email, phone, pan, gstin,
            bank, account_holder, account_number, ifsc):
     return {
+        "country": "India",
         "legal_name": legal_name, "company_type": company_type, "state": state,
         "contact_name": contact, "email": email, "phone": phone,
         "pan": pan, "gstin": gstin, "bank_name": bank,
@@ -53,6 +54,25 @@ SILVER = vendor("Silverline Event Works Private Limited", "Private Limited", "Ma
                 "Silverline Event Works Private Limited", "50100482913377", "HDFC0000123")
 CORAL_CHANGED = {**CORAL, "account_number": "20457710093", "ifsc": "SBIN0002045",
                  "bank_name": "State Bank of India", "phone": "9003344556"}
+
+
+def vendor_abroad(country, legal_name, contact, email, phone, tax_id,
+                  bank, account_number, swift):
+    return {
+        "country": country, "legal_name": legal_name, "contact_name": contact,
+        "email": email, "phone": phone, "tax_id": tax_id, "bank_name": bank,
+        "account_holder": legal_name, "account_number": account_number, "swift": swift,
+    }
+
+
+FERNHOLLOW = vendor_abroad("United Kingdom", "Fernhollow Print Studio Limited",
+                           "Alice Brook", "alice@fernhollow.example", "+447700900123",
+                           "GB999000123", "Northbridge Bank",
+                           "GB78ZZZZ00112200334455", "ZZZZGB2L")
+LANTERN = vendor_abroad("United Arab Emirates", "Desert Lantern Trading LLC",
+                        "Omar Haddad", "omar@desertlantern.example", "+971500000123",
+                        "GB999000456", "Palm Coast Bank",
+                        "AE120990000123456789012", "ZZZZAEAD")
 
 SEED_VENDORS = [
     (HARBOUR, {"gst": "harbour_gst.pdf", "pan": "harbour_pan.pdf", "bank": "harbour_bank.pdf"}),
@@ -95,6 +115,20 @@ SCENARIOS = {
         "expect": "Pending, waiting on our team",
         "vendor": CORAL_CHANGED,
         "docs": {"gst": "coral_gst.pdf", "pan": "coral_pan.pdf", "bank": "coral_new_bank.pdf"},
+    },
+    "UK vendor": {
+        "about": "Fernhollow Print Studio, from the United Kingdom. Everything is correct. The "
+                 "form asks for a VAT number, IBAN and SWIFT code in place of Indian details.",
+        "expect": "Approved",
+        "vendor": FERNHOLLOW,
+        "docs": {"tax": "fernhollow_tax.pdf", "bank": "fernhollow_bank.pdf"},
+    },
+    "Wrong country tax ID": {
+        "about": "Desert Lantern Trading says it is in the United Arab Emirates. The form and "
+                 "certificate agree with each other, but the tax ID is a British one.",
+        "expect": "Pending, waiting on the vendor",
+        "vendor": LANTERN,
+        "docs": {"tax": "lantern_tax.pdf", "bank": "lantern_bank.pdf"},
     },
 }
 

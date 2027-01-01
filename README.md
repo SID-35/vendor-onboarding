@@ -32,6 +32,10 @@ flowchart TD
 | Shared account | The bank account already belongs to an approved vendor | Rejected |
 | Bank switch | A pending vendor comes back with a new bank account and phone number | Pending. A person calls the original number |
 
+## Vendors from other countries
+
+The form changes with the country. India asks for PAN, GSTIN and IFSC. Other countries ask for a tax ID, an IBAN or account number, and a SWIFT code. Two demos show this: a UK vendor that passes, and a vendor in the UAE that gives a British tax ID.
+
 ## Run it
 
 ```
@@ -49,6 +53,7 @@ Tests: `pip install pytest`, then `python -m pytest`
 | `look.py` | Colours, cards and banners |
 | `process.py` | Joins the steps together |
 | `checks.py` | Every rule, and the decision |
+| `countries.py` | Tax ID patterns and IBAN rules for other countries |
 | `documents.py` | Reads the PDFs |
 | `messages.py` | Writes the vendor message and the private note |
 | `database.py` | Saves every run |
@@ -58,6 +63,7 @@ Tests: `pip install pytest`, then `python -m pytest`
 
 - It checks that numbers are well formed and agree with each other. It does not look them up in government or bank records.
 - It reads PDFs that contain text. Scans go to a person.
-- It covers Indian vendors registered for GST.
+- India has the most detailed rules. The UK, US, UAE, Singapore, Australia and Germany have tax ID patterns, IBAN check digits and a bank country check. Vendors from any other country go to a person.
+- For countries outside India, only the tax ID's pattern is checked, not its check digit.
 - Emails are drafted, not sent.
 - History is stored on the app's own disk, so it is lost when the hosted app restarts.

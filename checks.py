@@ -18,6 +18,8 @@ There are four levels:
 import re
 from difflib import SequenceMatcher
 
+from countries import ANOTHER, COUNTRIES, tax_id_fits, valid_iban, whose_tax_id
+
 # The first two digits of a GSTIN are a state code.
 STATE_CODES = {
     "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
@@ -53,7 +55,7 @@ BANK_CODES = {
     "Canara Bank": "CNRB",
 }
 
-REQUIRED_FIELDS = {
+INDIA_FIELDS = {
     "legal_name": "Registered company name",
     "company_type": "Company type",
     "state": "State",
@@ -68,11 +70,41 @@ REQUIRED_FIELDS = {
     "ifsc": "IFSC code",
 }
 
-REQUIRED_DOCS = {
+ABROAD_FIELDS = {
+    "legal_name": "Registered company name",
+    "tax_id": "Tax ID",
+    "contact_name": "Contact person",
+    "email": "Email address",
+    "phone": "Phone number",
+    "bank_name": "Bank name",
+    "account_holder": "Name on the bank account",
+    "account_number": "IBAN or account number",
+    "swift": "SWIFT code",
+}
+
+INDIA_DOCS = {
     "gst": "GST registration certificate",
     "pan": "PAN card",
     "bank": "Cancelled cheque or bank letter",
 }
+
+ABROAD_DOCS = {
+    "tax": "Tax registration certificate",
+    "bank": "Bank letter",
+}
+
+
+def fields_for(country):
+    """Which details we need depends on the country."""
+    if country == "India":
+        return INDIA_FIELDS
+    if country == ANOTHER:
+        return {"country_name": "Country name", **ABROAD_FIELDS}
+    return ABROAD_FIELDS
+
+
+def docs_for(country):
+    return INDIA_DOCS if country == "India" else ABROAD_DOCS
 
 
 def finding(check, level, reason, ask="", action=""):
@@ -131,72 +163,124 @@ def last_four(number):
 
 def check_complete(vendor, docs):
     results = []
-    for field, label in REQUIRED_FIELDS.items():
+    fields, needed_docs = fields_for(vendor["country"]), docs_for(vendor["country"])
+    for field, label in fields.items():
         if not vendor.get(field):
             results.append(finding(
                 label, "vendor", "Left blank.",
                 ask=f"Fill in this field: {label}."))
-    for kind, label in REQUIRED_DOCS.items():
+    for kind, label in needed_docs.items():
         if kind not in docs:
             results.append(finding(
                 label, "vendor", "Not attached.",
                 ask=f"Attach this document: {label}."))
     if not results:
         results.append(finding("All fields and documents", "ok",
-                               "12 fields filled in and 3 documents attached."))
+                               f"{len(fields)} fields filled in and "
+                               f"{len(needed_docs)} documents attached."))
     return results
 
 
 # ---------- stage 2: is each detail valid on its own? ----------
 
+def test(results, check, value, is_valid, good, bad, ask):
+    """Add one pass or fail to the results."""
+    if not value:
+        return                          # a blank was already reported
+    if is_valid:
+        results.append(finding(check, "ok", good))
+    else:
+        results.append(finding(check, "vendor", bad, ask=ask))
+
+
 def check_formats(vendor):
     results = []
-
-    def test(check, value, is_valid, good, bad, ask):
-        if not value:
-            return                      # a blank was already reported
-        if is_valid:
-            results.append(finding(check, "ok", good))
-        else:
-            results.append(finding(check, "vendor", bad, ask=ask))
-
-    pan, gstin = vendor["pan"], vendor["gstin"]
-    test("PAN format", pan, valid_pan(pan),
-         f"{pan} has the right pattern.",
-         f"{pan} is not a valid PAN pattern.",
-         "Check your PAN. It should look like ABCDE1234F.")
-    test("GSTIN format", gstin, valid_gstin(gstin),
-         f"{gstin} has the right pattern and its check character is correct.",
-         f"{gstin} fails the GSTIN pattern or check character.",
-         "Check your 15-character GSTIN for a typing mistake.")
-    test("IFSC format", vendor["ifsc"],
-         re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", vendor["ifsc"]),
-         f"{vendor['ifsc']} has the right pattern.",
-         f"{vendor['ifsc']} is not a valid IFSC pattern.",
-         "Check your IFSC code. It is printed on your cheque.")
-    test("Account number", vendor["account_number"],
-         re.fullmatch(r"[0-9]{9,18}", vendor["account_number"]),
-         "Has between 9 and 18 digits.",
-         "Is not 9 to 18 digits.",
-         "Check your bank account number. It should be 9 to 18 digits.")
-    test("Email address", vendor["email"],
+    if vendor["country"] == "India":
+        check_india_numbers(vendor, results)
+    else:
+        check_abroad_numbers(vendor, results)
+    test(results, "Email address", vendor["email"],
          re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", vendor["email"]),
          "Looks like a real address.",
          f"{vendor['email']} is not a complete email address.",
          "Check your email address.")
-    test("Phone number", vendor["phone"],
+    return results
+
+
+def check_india_numbers(vendor, results):
+    pan, gstin = vendor["pan"], vendor["gstin"]
+    test(results, "PAN format", pan, valid_pan(pan),
+         f"{pan} has the right pattern.",
+         f"{pan} is not a valid PAN pattern.",
+         "Check your PAN. It should look like ABCDE1234F.")
+    test(results, "GSTIN format", gstin, valid_gstin(gstin),
+         f"{gstin} has the right pattern and its check character is correct.",
+         f"{gstin} fails the GSTIN pattern or check character.",
+         "Check your 15-character GSTIN for a typing mistake.")
+    test(results, "IFSC format", vendor["ifsc"],
+         re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", vendor["ifsc"]),
+         f"{vendor['ifsc']} has the right pattern.",
+         f"{vendor['ifsc']} is not a valid IFSC pattern.",
+         "Check your IFSC code. It is printed on your cheque.")
+    test(results, "Account number", vendor["account_number"],
+         re.fullmatch(r"[0-9]{9,18}", vendor["account_number"]),
+         "Has between 9 and 18 digits.",
+         "Is not 9 to 18 digits.",
+         "Check your bank account number. It should be 9 to 18 digits.")
+    test(results, "Phone number", vendor["phone"],
          re.fullmatch(r"[6-9][0-9]{9}", vendor["phone"]),
          "Is a 10-digit Indian mobile number.",
          f"{vendor['phone']} is not a 10-digit mobile number.",
          "Check your 10-digit mobile number.")
-    return results
+
+
+def check_abroad_numbers(vendor, results):
+    country, tax_id, account = vendor["country"], vendor["tax_id"], vendor["account_number"]
+
+    if country == ANOTHER:
+        if tax_id:
+            results.append(finding(
+                "Tax ID fits the country", "team",
+                f"We have no tax ID rule for {vendor['country_name'] or 'this country'}.",
+                action="Look up how tax IDs work there, and check this one by hand."))
+    else:
+        rule = COUNTRIES[country]
+        other = whose_tax_id(tax_id)
+        looks_like = f" It matches the {other} format." if other else ""
+        test(results, "Tax ID fits the country", tax_id, tax_id_fits(country, tax_id),
+             f"{tax_id} matches the {country} format.",
+             f"{tax_id} does not match the {country} format.{looks_like}",
+             f"The tax ID you gave does not match the {country} format. Send your {rule['tax_name']}, "
+             f"which looks like {rule['example']}, or correct the country.")
+
+    iban_length = COUNTRIES[country]["iban"] if country != ANOTHER else None
+    if iban_length:
+        test(results, "IBAN", account, valid_iban(account, iban_length),
+             "Has the right length and its check digits are correct.",
+             f"Is not a valid {iban_length}-character IBAN.",
+             "Check your IBAN for a typing mistake. It is printed on your bank statement.")
+    else:
+        test(results, "Account number", account, re.fullmatch(r"[A-Z0-9]{4,34}", account),
+             "Has a normal length.",
+             "Does not look like a bank account number.",
+             "Check your bank account number.")
+    test(results, "SWIFT code", vendor["swift"],
+         re.fullmatch(r"[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?", vendor["swift"]),
+         f"{vendor['swift']} has the right pattern.",
+         f"{vendor['swift']} is not 8 or 11 characters in the SWIFT pattern.",
+         "Check your SWIFT code. Your bank can confirm it.")
+    test(results, "Phone number", vendor["phone"],
+         re.fullmatch(r"\+[0-9]{8,15}", vendor["phone"]),
+         "Has a country code.",
+         f"{vendor['phone']} does not start with + and a country code.",
+         "Give your phone number with its country code, such as +44.")
 
 
 # ---------- stage 3: do the documents back up the form? ----------
 
 def check_documents(vendor, docs):
     results = []
-    for kind, label in REQUIRED_DOCS.items():
+    for kind, label in docs_for(vendor["country"]).items():
         if kind not in docs:
             continue                    # already reported as missing
         doc = docs[kind]
@@ -208,7 +292,7 @@ def check_documents(vendor, docs):
             continue
 
         if doc["type"] != kind:
-            found = REQUIRED_DOCS.get(doc["type"], "document we do not recognise")
+            found = {**ABROAD_DOCS, **INDIA_DOCS}.get(doc["type"], "document we do not recognise")
             results.append(finding(
                 label, "vendor", f"Wrong document: {doc['file']} is a {found}.",
                 ask=f"We asked for: {label}. The file you attached is a {found}. "
@@ -219,10 +303,12 @@ def check_documents(vendor, docs):
         wanted = {
             "gst": [("GSTIN", "gstin")],
             "pan": [("PAN", "pan")],
-            "bank": [("account number", "account_number"), ("IFSC", "ifsc")],
+            "tax": [("tax ID", "tax_id")],
+            "bank": [("account number", "account_number"), ("IFSC", "ifsc"), ("SWIFT code", "swift")],
         }[kind]
+        numbers_on_doc = doc["text_no_spaces"].replace("-", "")
         problems = [name for name, field in wanted
-                    if vendor[field] and vendor[field] not in doc["text_no_spaces"]]
+                    if vendor.get(field) and vendor[field] not in numbers_on_doc]
 
         name_on_form = vendor["account_holder"] if kind == "bank" else vendor["legal_name"]
         if doc["name"] and name_on_form and not names_match(doc["name"], name_on_form):
@@ -243,6 +329,48 @@ def check_documents(vendor, docs):
 
 def check_consistency(vendor):
     results = []
+    if vendor["country"] == "India":
+        check_india_details(vendor, results)
+    elif vendor["country"] != ANOTHER:
+        check_bank_country(vendor, results)
+
+    if vendor["legal_name"] and vendor["account_holder"]:
+        if names_match(vendor["legal_name"], vendor["account_holder"]):
+            results.append(finding("Bank account name", "ok",
+                                   "The account is in the company's name."))
+        else:
+            results.append(finding(
+                "Bank account name", "vendor",
+                f"The account belongs to {vendor['account_holder']}, "
+                f"not {vendor['legal_name']}.",
+                ask="We can only pay an account in your company's registered name. "
+                    "Please give us that account."))
+    return results
+
+
+def check_bank_country(vendor, results):
+    """Letters 5 and 6 of a SWIFT code are the bank's country. An IBAN starts with it."""
+    code = COUNTRIES[vendor["country"]]["code"]
+    found = set()
+    if re.match(r"[A-Z]{6}", vendor["swift"]):
+        found.add(vendor["swift"][4:6])
+    if re.match(r"[A-Z]{2}[0-9]{2}", vendor["account_number"]):
+        found.add(vendor["account_number"][:2])
+    if not found:
+        return
+    if found == {code}:
+        results.append(finding("Bank country", "ok", f"The bank is in {vendor['country']} too."))
+    else:
+        elsewhere = " and ".join(sorted(found - {code}))
+        results.append(finding(
+            "Bank country", "team",
+            f"The vendor is in {vendor['country']}, but the bank details are from "
+            f"country code {elsewhere}.",
+            action="Do not pay yet. Find the company's phone number independently, call, "
+                   "and ask why the bank is in another country."))
+
+
+def check_india_details(vendor, results):
     pan, gstin = vendor["pan"], vendor["gstin"]
 
     if valid_pan(pan) and valid_gstin(gstin):
@@ -289,18 +417,6 @@ def check_consistency(vendor):
                 ask="Your PAN does not match the company type you chose. "
                     "Please use the company's own PAN or correct the company type."))
 
-    if vendor["legal_name"] and vendor["account_holder"]:
-        if names_match(vendor["legal_name"], vendor["account_holder"]):
-            results.append(finding("Bank account name", "ok",
-                                   "The account is in the company's name."))
-        else:
-            results.append(finding(
-                "Bank account name", "vendor",
-                f"The account belongs to {vendor['account_holder']}, "
-                f"not {vendor['legal_name']}.",
-                ask="We can only pay an account in your company's registered name. "
-                    "Please give us that account."))
-
     if vendor["ifsc"] and vendor["bank_name"]:
         if vendor["ifsc"][:4] == BANK_CODES[vendor["bank_name"]]:
             results.append(finding("IFSC and bank", "ok",
@@ -310,7 +426,6 @@ def check_consistency(vendor):
                 "IFSC and bank", "vendor",
                 f"{vendor['ifsc'][:4]} is not the code for {vendor['bank_name']}.",
                 ask="Your IFSC code does not belong to the bank you chose. Please check both."))
-    return results
 
 
 # ---------- stage 5: have we seen any of this before? ----------
@@ -318,11 +433,9 @@ def check_consistency(vendor):
 def find_previous(vendor, history):
     """The latest run for the same business, or None. history is newest first."""
     for run in history:
-        old = run["vendor"]
-        same_pan = vendor["pan"] and vendor["pan"] == old["pan"]
-        same_gstin = vendor["gstin"] and vendor["gstin"] == old["gstin"]
-        if same_pan or same_gstin:
-            return run
+        for field in ["pan", "gstin", "tax_id"]:
+            if vendor.get(field) and vendor[field] == run["vendor"].get(field):
+                return run
     return None
 
 
@@ -344,7 +457,7 @@ def check_history(vendor, history):
         results.append(finding(
             "Shared bank account", "reject" if approved else "team",
             f"Account {last_four(account)} is already used by {other['vendor']['legal_name']} "
-            f"({other['case_id']}, {other['status'].lower()}), which has a different PAN.",
+            f"({other['case_id']}, {other['status'].lower()}), which has a different tax ID.",
             action="Do not tell the vendor which check failed. Review both vendors together, "
                    f"and check recent payments to {other['case_id']}."))
     elif account:

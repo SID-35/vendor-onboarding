@@ -4,8 +4,8 @@ from checks import decide, find_previous, run_stages
 from database import load_runs, save_run
 from messages import team_note, vendor_message
 
-UPPER = ["pan", "gstin", "ifsc"]
-NO_SPACES = ["pan", "gstin", "ifsc", "account_number", "phone", "email"]
+UPPER = ["pan", "gstin", "ifsc", "tax_id", "swift", "account_number"]
+NO_SPACES = [*UPPER, "phone", "email"]
 
 
 def tidy(vendor):
@@ -17,6 +17,8 @@ def tidy(vendor):
             value = value.replace(" ", "")
         if field in UPPER:
             value = value.upper()
+        if field == "tax_id":           # some countries write 12-3456789
+            value = value.replace("-", "")
         tidy_vendor[field] = value
     return tidy_vendor
 

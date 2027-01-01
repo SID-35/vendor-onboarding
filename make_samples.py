@@ -37,6 +37,15 @@ def make_bank(file_name, vendor):
               ("Account number", vendor["account_number"]), ("IFSC", vendor["ifsc"])])
 
 
+def make_abroad_set(prefix, vendor):
+    make_pdf(f"{prefix}_tax.pdf", "Tax Registration Certificate",
+             [("Legal name", vendor["legal_name"]), ("Tax ID", vendor["tax_id"]),
+              ("Country", vendor["country"])])
+    make_pdf(f"{prefix}_bank.pdf", "Bank Confirmation Letter",
+             [("Bank", vendor["bank_name"]), ("Account holder", vendor["account_holder"]),
+              ("IBAN", vendor["account_number"]), ("SWIFT", vendor["swift"])])
+
+
 if __name__ == "__main__":
     demo.DOCS_FOLDER.mkdir(exist_ok=True)
     make_set("harbour", demo.HARBOUR)
@@ -47,4 +56,6 @@ if __name__ == "__main__":
     make_set("redwood", demo.REDWOOD)
     make_set("silver", demo.SILVER)
     make_bank("coral_new_bank.pdf", demo.CORAL_CHANGED)
+    make_abroad_set("fernhollow", demo.FERNHOLLOW)
+    make_abroad_set("lantern", demo.LANTERN)
     print("Sample PDFs created.")

@@ -10,7 +10,8 @@ import streamlit as st
 
 import database
 import look
-from checks import BANK_CODES, PAN_HOLDER_LETTER, REQUIRED_DOCS, REQUIRED_FIELDS, STATE_CODES
+from checks import BANK_CODES, PAN_HOLDER_LETTER, STATE_CODES, docs_for, fields_for
+from countries import ALL_COUNTRIES, ANOTHER, COUNTRIES
 from demo_data import SCENARIOS, SEED_VENDORS, load_docs
 from documents import read_document
 from messages import vendor_message
@@ -20,6 +21,10 @@ STATUS_ICON = {"Approved": "✅", "Pending": "⏳", "Rejected": "⛔"}
 LEVEL_ICON = {"ok": "✅", "vendor": "✏️", "team": "👀", "reject": "⛔"}
 LEVEL_WORDS = {"ok": "Passed", "vendor": "Vendor must fix",
                "team": "Our team must check", "reject": "Reject"}
+
+# Boxes in the Indian form where you choose from a list.
+CHOICES = {"company_type": list(PAN_HOLDER_LETTER), "state": sorted(STATE_CODES.values()),
+           "bank_name": list(BANK_CODES)}
 
 PAUSE = 0.8     # seconds per stage. The checks are instant; this lets people follow along.
 
@@ -68,14 +73,28 @@ def show_messages(run):
 
 # ---------- page 1: check a vendor ----------
 
+def box_key(country, field):
+    """India and other countries have different boxes, so they get different names."""
+    return f"{'india' if country == 'India' else 'abroad'}-{field}"
+
+
 def fill_form(name=None):
     """Put a demo vendor into the form, or empty it when no name is given."""
-    vendor = SCENARIOS[name]["vendor"] if name else {}
-    for field in REQUIRED_FIELDS:
-        st.session_state[f"form-{field}"] = vendor.get(field) or (
-            None if field in ("company_type", "state", "bank_name") else "")
+    vendor = SCENARIOS[name]["vendor"] if name else {"country": "India"}
+    for country in ["India", ANOTHER]:                  # empty every box first
+        for field in fields_for(country):
+            empty = None if country == "India" and field in CHOICES else ""
+            st.session_state[box_key(country, field)] = empty
+    for field in fields_for(vendor["country"]):
+        if vendor.get(field):
+            st.session_state[box_key(vendor["country"], field)] = vendor[field]
+    st.session_state["country"] = vendor["country"]
     st.session_state["demo"] = name
     st.session_state.pop("last_run", None)
+
+
+def country_changed():
+    st.session_state["demo"] = None     # the demo's documents belong to another country
 
 
 def page_check():
@@ -119,10 +138,14 @@ def show_form():
     st.caption("Each one fills in the form and attaches sample documents. You can edit "
                "anything before you run it.")
     demo = st.session_state.get("demo")
-    for column, name in zip(st.columns(len(SCENARIOS)), SCENARIOS):
-        with column:
-            st.button(name, on_click=fill_form, args=(name,), width="stretch",
-                      type="primary" if name == demo else "secondary")
+    india = [name for name in SCENARIOS if SCENARIOS[name]["vendor"]["country"] == "India"]
+    abroad = [name for name in SCENARIOS if name not in india]
+    for title, names in [("Indian vendors", india), ("Vendors from other countries", abroad)]:
+        st.markdown(f"**{title}**")
+        for column, name in zip(st.columns(5), names):
+            with column:
+                st.button(name, on_click=fill_form, args=(name,), width="stretch",
+                          type="primary" if name == demo else "secondary")
     if demo:
         expected = SCENARIOS[demo]["expect"]
         key = ("Our team" if "our team" in expected else
@@ -130,37 +153,44 @@ def show_form():
         look.about_demo(SCENARIOS[demo]["about"], expected, key)
 
     st.subheader("Vendor submission")
-    form_values = {}
+    st.session_state.setdefault("country", "India")
+    country = st.selectbox("Which country is the vendor in?", ALL_COUNTRIES, key="country",
+                           on_change=country_changed)
+    labels = fields_for(country)
+    form_values = {"country": country}
 
-    def text(column, field):
-        form_values[field] = column.text_input(REQUIRED_FIELDS[field], key=f"form-{field}")
+    def box(column, field):
+        key = box_key(country, field)
+        if country == "India" and field in CHOICES:
+            form_values[field] = column.selectbox(labels[field], CHOICES[field], index=None,
+                                                  placeholder="Choose", key=key)
+        else:
+            form_values[field] = column.text_input(labels[field], key=key)
 
-    def choice(column, field, options):
-        form_values[field] = column.selectbox(REQUIRED_FIELDS[field], options, index=None,
-                                              placeholder="Choose", key=f"form-{field}")
+    if country == "India":
+        groups = {"Company": ["legal_name", "company_type", "state", "pan"],
+                  "Contact and tax": ["contact_name", "email", "phone", "gstin"],
+                  "Bank account": ["bank_name", "account_holder", "account_number", "ifsc"]}
+    else:
+        groups = {"Company": ["legal_name", "tax_id"],
+                  "Contact": ["contact_name", "email", "phone"],
+                  "Bank account": ["bank_name", "account_holder", "account_number", "swift"]}
+    if country == ANOTHER:
+        groups["Company"].insert(0, "country_name")
 
     with st.form("vendor"):
-        one, two, three = st.columns(3)
-        one.markdown("**Company**")
-        text(one, "legal_name")
-        choice(one, "company_type", list(PAN_HOLDER_LETTER))
-        choice(one, "state", sorted(STATE_CODES.values()))
-        text(one, "pan")
-        two.markdown("**Contact and tax**")
-        text(two, "contact_name")
-        text(two, "email")
-        text(two, "phone")
-        text(two, "gstin")
-        three.markdown("**Bank account**")
-        choice(three, "bank_name", list(BANK_CODES))
-        text(three, "account_holder")
-        text(three, "account_number")
-        text(three, "ifsc")
+        for column, (title, fields) in zip(st.columns(3), groups.items()):
+            column.markdown(f"**{title}**")
+            for field in fields:
+                box(column, field)
+                if field == "tax_id" and country in COUNTRIES:
+                    rule = COUNTRIES[country]
+                    column.caption(f"{rule['tax_name']}, like {rule['example']}")
 
         st.markdown("**Documents (PDF)**")
         uploads = {}
-        for column, (kind, label) in zip(st.columns(3), REQUIRED_DOCS.items()):
-            uploads[kind] = column.file_uploader(label, type="pdf", key=f"upload-{kind}")
+        for column, (kind, label) in zip(st.columns(3), docs_for(country).items()):
+            uploads[kind] = column.file_uploader(label, type="pdf", key=f"upload-{country}-{kind}")
             if demo and kind in SCENARIOS[demo]["docs"]:
                 column.caption(f"📎 {SCENARIOS[demo]['docs'][kind]} is attached. "
                                "Upload a file to replace it.")
@@ -311,7 +341,9 @@ def page_rules():
 """)
     st.subheader("Assumptions")
     st.markdown("""
-- Vendors are Indian businesses registered for GST.
+- **India** has the most detailed rules, because a GSTIN contains the company's PAN.
+- **The UK, US, UAE, Singapore, Australia and Germany** have their own tax ID pattern. We also check the IBAN's check digits where the country uses one, and that the bank is in the same country.
+- **For any other country** we have no tax ID rule, so a person checks that vendor.
 - We check that numbers are well formed and agree with each other. We don't look them up in the government's or a bank's records. A real system should do that next.
 - Scanned documents have no readable text, so a person checks them.
 """)

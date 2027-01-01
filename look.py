@@ -79,7 +79,7 @@ def hero():
     steps = "".join(f"<div>{stage}</div>" for stage in STAGES)
     st.html(f"""<div class="hero">
         <h1>Catch a bad vendor before the first payment</h1>
-        <p>Send in a vendor's details and three documents. You get a decision in seconds,
+        <p>Send in a vendor's details and documents. You get a decision in seconds,
         the reason for it, and a reply ready to send.</p>
         <div class="track">{steps}<div>Decision</div></div></div>""")
 

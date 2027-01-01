@@ -4,7 +4,8 @@ import pytest
 
 import database
 from checks import gstin_check_letter, names_match, valid_gstin
-from demo_data import MANGO, SCENARIOS, SEED_VENDORS, load_docs
+from countries import COUNTRIES, tax_id_fits, valid_iban
+from demo_data import FERNHOLLOW, MANGO, SCENARIOS, SEED_VENDORS, load_docs
 from process import process_vendor
 
 
@@ -84,7 +85,7 @@ def test_personal_bank_account():
 
 
 def test_blank_form_does_not_crash():
-    result = process_vendor("test", {field: "" for field in MANGO}, {})
+    result = process_vendor("test", {**{field: "" for field in MANGO}, "country": "India"}, {})
     assert result["status"] == "Pending" and len(problems(result)) == 15
 
 
@@ -106,3 +107,49 @@ def test_helpers():
     assert not names_match("ABC Foods Private Limited", "Rahul Traders")
     assert not names_match("ABC Foods Private Limited", "ABD Foods Private Limited")
     assert not names_match("ABC Foods LLP", "ABC Foods Private Limited")
+
+
+def test_uk_vendor_is_approved():
+    result = run("UK vendor")
+    assert result["status"] == "Approved" and problems(result) == []
+
+
+def test_tax_id_from_another_country():
+    result = run("Wrong country tax ID")
+    assert (result["status"], result["waiting_on"]) == ("Pending", "Vendor")
+    assert problems(result) == ["Tax ID fits the country"]
+    assert "United Kingdom" in result["note"]
+
+
+def test_bank_in_another_country_goes_to_a_person():
+    result = run("UK vendor", swift="ZZZZLT21")
+    assert result["waiting_on"] == "Our team" and "Bank country" in problems(result)
+    assert "LT" not in result["message"]
+
+
+def test_unknown_country_goes_to_a_person():
+    result = run("UK vendor", country="Another country", country_name="Kenya")
+    assert result["waiting_on"] == "Our team" and "Kenya" in result["note"]
+
+
+def test_blank_form_from_abroad_does_not_crash():
+    for country in [*COUNTRIES, "Another country"]:
+        blank = {**{field: "" for field in FERNHOLLOW}, "country": country, "country_name": ""}
+        assert process_vendor("test", blank, {})["status"] == "Pending"
+
+
+def test_each_country_example_fits_its_own_rule():
+    for country, rule in COUNTRIES.items():
+        example = rule["example"].replace("-", "").replace(" ", "")
+        assert [name for name in COUNTRIES if tax_id_fits(name, example)] == [country]
+
+
+def test_iban_check_digits():
+    assert valid_iban("GB82WEST12345698765432", 22) and valid_iban("DE89370400440532013000", 22)
+    assert valid_iban("AE070331234567890123456", 23)
+    assert not valid_iban("GB82WEST12345698765423", 22)
+
+
+def test_same_vendor_abroad_is_recognised():
+    run("UK vendor")
+    assert problems(run("UK vendor")) == ["Duplicate application"]
