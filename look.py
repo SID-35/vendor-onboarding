@@ -18,6 +18,7 @@ CSS = """
 <style>
 .block-container {max-width: 1120px; padding: 4.6rem 2.2rem 5rem;}
 [data-testid="stMain"] .stButton button {padding-inline: .4rem;}
+[data-testid="stMain"] .stButton button * {white-space: normal; text-wrap: balance; font-size: .9rem;}
 [data-testid="stForm"], [data-testid="stExpander"] details {background: #fff;}
 h3 {font-weight: 700 !important; letter-spacing: -.01em;}
 
