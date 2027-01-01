@@ -46,6 +46,7 @@ Tests: `pip install pytest`, then `python -m pytest`
 | File | Job |
 |---|---|
 | `app.py` | The screens |
+| `look.py` | Colours, cards and banners |
 | `process.py` | Joins the steps together |
 | `checks.py` | Every rule, and the decision |
 | `documents.py` | Reads the PDFs |

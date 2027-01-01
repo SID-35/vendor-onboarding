@@ -1,6 +1,7 @@
 """The screens. Start with: streamlit run app.py"""
 
 import time
+from collections import Counter
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 import database
+import look
 from checks import BANK_CODES, PAN_HOLDER_LETTER, REQUIRED_DOCS, REQUIRED_FIELDS, STATE_CODES
 from demo_data import SCENARIOS, SEED_VENDORS, load_docs
 from documents import read_document
@@ -22,6 +24,7 @@ LEVEL_WORDS = {"ok": "Passed", "vendor": "Vendor must fix",
 PAUSE = 0.8     # seconds per stage. The checks are instant; this lets people follow along.
 
 st.set_page_config(page_title="Vendor Check Desk", page_icon="🗂️", layout="wide")
+st.html(look.CSS)
 
 
 # ---------- each visitor gets a private workspace ----------
@@ -44,15 +47,6 @@ if not database.load_runs(workspace):
 
 # ---------- small display helpers ----------
 
-def show_status(run):
-    text = f"{STATUS_ICON[run['status']]} **{run['status']}**"
-    if run["waiting_on"] != "Nobody":
-        text += f", waiting on **{run['waiting_on'].lower()}**"
-    text += f"  ·  {run['case_id']}, attempt {run['attempt']}"
-    box = {"Approved": st.success, "Pending": st.warning, "Rejected": st.error}
-    box[run["status"]](text)
-
-
 def show_findings(results):
     # Problems first, so nobody has to hunt for them.
     for item in sorted(results, key=lambda item: item["level"] == "ok"):
@@ -62,15 +56,13 @@ def show_findings(results):
 def show_messages(run):
     left, right = st.columns(2)
     with left:
-        st.markdown("**Message to the vendor** (draft)")
-        st.code(run["message"], language=None, wrap_lines=True)
+        look.letter("Message to the vendor (draft)", run["message"])
         if run["vendor"]["email"]:
             link = (f"mailto:{run['vendor']['email']}?subject={quote(run['subject'])}"
                     f"&body={quote(run['message'])}")
             st.link_button("Open in my email app", link)
     with right:
-        st.markdown("**Private note for our team**")
-        st.code(run["note"], language=None, wrap_lines=True)
+        look.letter("Private note for our team", run["note"], team=True)
         st.caption("Fraud concerns appear only here. The vendor never sees this note.")
 
 
@@ -114,7 +106,7 @@ def page_check():
 def show_last_run():
     run = st.session_state["last_run"]
     st.subheader(run["vendor"]["legal_name"] or "Last run")
-    show_status(run)
+    look.verdict(run)
     show_messages(run)
     with st.expander("Every check in this run"):
         show_findings(run["findings"])
@@ -122,16 +114,20 @@ def show_last_run():
 
 
 def show_form():
+    look.hero()
     st.subheader("Try a demo vendor")
     st.caption("Each one fills in the form and attaches sample documents. You can edit "
                "anything before you run it.")
-    for column, name in zip(st.columns(len(SCENARIOS)), SCENARIOS):
-        column.button(name, on_click=fill_form, args=(name,), width="stretch")
-
     demo = st.session_state.get("demo")
+    for column, name in zip(st.columns(len(SCENARIOS)), SCENARIOS):
+        with column:
+            st.button(name, on_click=fill_form, args=(name,), width="stretch",
+                      type="primary" if name == demo else "secondary")
     if demo:
-        st.info(f"**{demo}** · {SCENARIOS[demo]['about']}\n\n"
-                f"Expected result: **{SCENARIOS[demo]['expect']}**")
+        expected = SCENARIOS[demo]["expect"]
+        key = ("Our team" if "our team" in expected else
+               "Vendor" if "vendor" in expected else expected)
+        look.about_demo(SCENARIOS[demo]["about"], expected, key)
 
     st.subheader("Vendor submission")
     form_values = {}
@@ -195,7 +191,7 @@ def run_live(vendor, docs):
     run = process_vendor(workspace, vendor, docs, on_stage)
     bar.progress(1.0, text="Stage 6 of 6: Decision")
     st.markdown("#### 6. Decision")
-    show_status(run)
+    look.verdict(run)
     show_messages(run)
     return run
 
@@ -213,12 +209,14 @@ def page_dashboard():
         return sum(run["status"] == status and waiting in (None, run["waiting_on"])
                    for run in cases)
 
-    boxes = st.columns(5)
-    boxes[0].metric("Vendors", len(cases))
-    boxes[1].metric("Approved", count("Approved"))
-    boxes[2].metric("Waiting on vendor", count("Pending", "Vendor"))
-    boxes[3].metric("Waiting on our team", count("Pending", "Our team"))
-    boxes[4].metric("Rejected", count("Rejected"))
+    st.subheader("Dashboard")
+    look.numbers([
+        (len(cases), "Vendors", None),
+        (count("Approved"), "Approved", "Approved"),
+        (count("Pending", "Vendor"), "Waiting on vendor", "Vendor"),
+        (count("Pending", "Our team"), "Waiting on our team", "Our team"),
+        (count("Rejected"), "Rejected", "Rejected"),
+    ])
 
     st.subheader("Every run")
     wanted = st.segmented_control("Show", ["All", "Approved", "Pending", "Rejected"],
@@ -244,14 +242,11 @@ def page_dashboard():
     st.subheader("What goes wrong most")
     problems = [item["check"] for run in runs for item in run["findings"]
                 if item["level"] != "ok"]
-    counts = pd.Series(problems, dtype=str).value_counts().rename_axis("Check")
-    st.dataframe(counts.reset_index(name="Times"), hide_index=True, width="stretch",
-                 column_config={"Times": st.column_config.ProgressColumn(
-                     format="%d", min_value=0, max_value=max(problems.count(p) for p in problems))})
+    look.bars(Counter(problems).most_common())
 
 
 def show_details(run, latest):
-    show_status(run)
+    look.verdict(run)
     if run["reviewer"]:
         st.markdown(f"🧑‍💼 {run['reviewer']}")
 
@@ -324,9 +319,6 @@ def page_rules():
 
 # ---------- layout ----------
 
-st.markdown("## 🗂️ Vendor Check Desk")
-st.caption("Checks a new vendor's details and documents, decides, and explains why.")
-
 page = st.navigation([
     st.Page(page_check, title="Check a vendor", icon="📝", default=True),
     st.Page(page_dashboard, title="Dashboard", icon="📊"),
@@ -334,6 +326,7 @@ page = st.navigation([
 ])
 
 with st.sidebar:
+    st.markdown("#### 🗂️ Vendor Check Desk")
     if st.button("Reset demo data", help="Clears your runs and brings back the 3 sample vendors"):
         database.clear(workspace)
         add_sample_history()
