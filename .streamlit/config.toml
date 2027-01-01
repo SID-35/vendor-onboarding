@@ -22,4 +22,4 @@ toolbarMode = "viewer"
 gatherUsageStats = false
 
 [server]
-maxUploadSize = 5
+maxUploadSize = 10
