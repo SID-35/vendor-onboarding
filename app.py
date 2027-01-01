@@ -439,8 +439,6 @@ with st.sidebar:
         add_sample_history()
         fill_form()
         st.rerun()
-    st.caption("🔎 AI scan reading is on" if ai_key() else
-               "🔎 AI scan reading is off. Scans go to a person.")
     st.caption("All vendors, people and documents here are fictional.")
 
 page.run()
